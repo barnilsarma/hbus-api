@@ -6,6 +6,31 @@ Base URLs:
 
 All list/create/update/delete endpoints return JSON. Deletes return `204 No Content`.
 
+## Automatic derived-stock rows
+
+Creating or updating any of these `kva` resources ensures a matching row exists for that exact kva value in `LiveStock`, `RejectionStock`, `DailyProdReportStock`, and `ProductionFlor`:
+
+- `LiveStock`
+- `OrderEntry`
+- `RejectionStock`
+- `RejectionEntry`
+- `DailyProdReportStock`
+- `DailyProd`
+- `PerJobData`
+- `StockAdjustmentEntry`
+- `ProductionFlor`
+- `RepairingData`
+- `RepairingDataReturnStock`
+- `RepairingDataRepairingStock`
+
+Creating or updating a dispatch also performs this synchronization, using its `type` value as the kva key. Matching existing rows are reused, and missing rows are created. Derived values are recalculated before a successful create or update response is returned.
+
+The generated `LiveStock` row includes the `kva` and default values for derived numeric fields. Creating or updating an `OrderEntry` also sets the corresponding `LiveStock` code field (`CORE` → `codeCore`, `LV CONDUCTOR` → `codeLV`, `HV CONDUCTOR` → `codeHV`). `location` is not inferred. Use `PUT /api/stock/livestocks/:id` to set it; do not POST a duplicate `LiveStock` for that kva.
+
+Every successful create, update, and delete in a stock resource recalculates the affected derived values before returning. The `PATCH /api/stock/order-entries/:id/qty` endpoint also recalculates them. Deleting a source record recalculates totals but does not delete shared derived rows. Submitted values for derived fields are recalculated from their source models.
+
+If related-row creation or recalculation fails after a record has been saved or deleted, the API returns `500`. Check the source and derived resources before retrying the request to avoid duplicate or repeated changes.
+
 ## LiveStock
 
 `/api/stock/livestocks`
@@ -17,6 +42,8 @@ Fields: `kva` (required, unique), `codeCore`, `codeLV`, `codeHV`, and derived fi
 `/api/stock/order-entries`
 
 Fields: `material` (`CORE`, `LV CONDUCTOR`, or `HV CONDUCTOR`), `kva`, `code` (required, unique), `description`, `qty`, `qtyinjob`, `location`.
+
+The `material` and `code` on create/update are used to set the corresponding code field on the matching `LiveStock` row.
 
 Patch quantity:
 
@@ -40,6 +67,10 @@ Fields: `sl` (server assigned), `receiptdate`, `invoiceno`, `invoicedate`, `purc
 `/api/stock/invoice-pos`
 
 Fields: `date`, `POnumber`, `supplier`, `icode`, `description`, `qty`, `unit`, `rate`, `total`, `totalamountPO`, `received`, `remaining`, `remarks`.
+
+On `POST` or `PUT`, if no `Invoice` exists with `purchaseno` equal to this `POnumber`, the API creates one with that `purchaseno` and the next server-assigned `sl`. Other invoice fields use their model defaults or remain unset. Additional InvoicePO rows with the same `POnumber` reuse the existing matching Invoice. Deleting an InvoicePO recalculates invoice totals but does not delete an Invoice.
+
+The InvoicePO quantity/rate totals and Invoice totals are recalculated after creates, updates, and deletes in either resource. InvoicePO `received` values are the sum of Invoice quantities with matching `purchaseno`.
 
 ## RejectionStock
 

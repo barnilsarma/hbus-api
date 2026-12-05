@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { Dispatch, IDispatch, IDispatchAccessory } from '../../models/Dispatch';
 import { Item, IItem } from '../../models/Item';
+import { ensureDerivedStockRows, syncAllDerivedModels } from '../stock/stockCalculations';
 
 class DispatchError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -220,6 +221,16 @@ const errorResponse = (res: Response, error: unknown, fallback: string, defaultS
 const populateDispatch = (dispatch: IDispatch) =>
   dispatch.populate(['location', 'item', 'accessories.item']);
 
+const synchronizeDispatchStock = async (type: string) => {
+  await ensureDerivedStockRows(type);
+  await syncAllDerivedModels();
+};
+
+const synchronizationMessage = (action: string, error: unknown) => {
+  const reason = error instanceof Error ? error.message : 'Unknown synchronization error';
+  return `Dispatch was ${action}, but related stock could not be synchronized: ${reason}`;
+};
+
 export const getDispatches = async (_req: Request, res: Response) => {
   try {
     const dispatches = await Dispatch.find()
@@ -351,6 +362,13 @@ export const createDispatch = async (req: Request, res: Response) => {
     await dispatch.save();
     rollbackStock = undefined;
     await populateDispatch(dispatch);
+
+    try {
+      await synchronizeDispatchStock(type);
+    } catch (error: unknown) {
+      return res.status(500).json({ message: synchronizationMessage('created', error) });
+    }
+
     res.status(201).json(dispatch);
   } catch (error: unknown) {
     if (rollbackStock) {
@@ -456,6 +474,13 @@ export const updateDispatch = async (req: Request, res: Response) => {
     rollbackStock = await applyStockDeltas(stockDeltas(before, after));
     await dispatch.save();
     rollbackStock = undefined;
+
+    try {
+      await synchronizeDispatchStock(dispatch.type);
+    } catch (error: unknown) {
+      return res.status(500).json({ message: synchronizationMessage('updated', error) });
+    }
+
     await populateDispatch(dispatch);
     res.json(dispatch);
   } catch (error: unknown) {
@@ -491,6 +516,13 @@ export const deleteDispatch = async (req: Request, res: Response) => {
     }
 
     rollbackStock = undefined;
+
+    try {
+      await syncAllDerivedModels();
+    } catch (error: unknown) {
+      return res.status(500).json({ message: synchronizationMessage('deleted', error) });
+    }
+
     res.status(204).send();
   } catch (error: unknown) {
     if (rollbackStock) {
