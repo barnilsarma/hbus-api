@@ -14,6 +14,34 @@ import { RepairingDataReturnStock } from '../../models/RepairingDataReturnStock'
 import { RepairingDataRepairingStock } from '../../models/RepairingDataRepairingStock';
 import { Dispatch } from '../../models/Dispatch';
 
+export const ensureDerivedStockRows = async (kva: string) => {
+  const normalizedKva = kva.trim();
+  if (!normalizedKva) throw new Error('kva is required to create derived stock records');
+
+  await Promise.all([
+    LiveStock.findOneAndUpdate(
+      { kva: normalizedKva },
+      { $setOnInsert: { kva: normalizedKva } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ),
+    RejectionStock.findOneAndUpdate(
+      { kva: normalizedKva },
+      { $setOnInsert: { kva: normalizedKva } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ),
+    DailyProdReportStock.findOneAndUpdate(
+      { kva: normalizedKva },
+      { $setOnInsert: { kva: normalizedKva } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ),
+    ProductionFlor.findOneAndUpdate(
+      { kva: normalizedKva },
+      { $setOnInsert: { kva: normalizedKva } },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    ),
+  ]);
+};
+
 const number = (value: unknown) => {
   if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
   if (typeof value === 'string' && value.trim() !== '') {
@@ -126,19 +154,21 @@ export const syncLiveStock = async () => {
 
     const rejection = await RejectionStock.findOne({ kva: live.kva });
     const report = await DailyProdReportStock.findOne({ kva: live.kva });
-    const job = await PerJobData.findOne({ kva: live.kva });
+    const corePerJobKG = await sum(PerJobData, { kva: live.kva }, 'corePerJobKG');
+    const lvConductorPerJobKG = await sum(PerJobData, { kva: live.kva }, 'lvConductorPerJobKG');
+    const hvConductorPerJobKG = await sum(PerJobData, { kva: live.kva }, 'hvConductorPerJobKG');
     const adjustments = await StockAdjustmentEntry.find({ kva: live.kva });
     live.looseCoreStockKG = coreInvoiced
       - number(rejection?.core)
-      - number(report?.coreAssembly) * number(job?.corePerJobKG)
+      - number(report?.coreAssembly) * corePerJobKG
       + adjustments.reduce((t, r) => t + number(r.core), 0);
     live.lvConductorStockKG = lvInvoiced
       - number(rejection?.lvConductor)
-      - number(report?.lvCoil) * number(job?.lvConductorPerJobKG)
+      - number(report?.lvCoil) * lvConductorPerJobKG
       + adjustments.reduce((t, r) => t + number(r.ltConductor), 0);
     live.hvConductorStockKG = hvInvoiced
       - number(rejection?.hvConductor)
-      - number(report?.hvCoil) * number(job?.hvConductorPerJobKG)
+      - number(report?.hvCoil) * hvConductorPerJobKG
       + adjustments.reduce((t, r) => t + number(r.htConductor), 0);
 
     const production = await ProductionFlor.findOne({ kva: live.kva });
